@@ -63,6 +63,12 @@ section.block{padding-block:28px 6px}
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]) .label{color:var(--verde)}}
 h2{margin:4px 0 4px;font-size:22px;font-weight:700}
 .lead{color:var(--muted);margin:0 0 16px;max-width:70ch}
+.cv-bar{display:inline-block;width:70px;height:8px;border-radius:4px;background:var(--line);overflow:hidden;vertical-align:middle;margin-right:6px}.cv-bar i{display:block;height:100%}
+.cv-pct{white-space:nowrap}.cv-st{white-space:nowrap;font-weight:600;font-size:12.5px}.cv-tab td small{font-size:11.5px}.cv-sel td{background:var(--bg)}
+.cv-top{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between}.cv-top h3{margin:0}
+.cv-acoes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.cv-acoes input{flex:1 1 220px;min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font:inherit;background:var(--surface);color:inherit}
+.cv-tab{font-size:13px}.cv-tab td,.cv-tab th{padding-left:8px;padding-right:8px}.cv-tab td:nth-child(2){min-width:190px}.cv-grid input,.cv-grid select{height:40px;box-sizing:border-box;padding:8px 10px}
+.cv-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}.cv-form .rem{background:none;border:1px solid var(--line);border-radius:8px;padding:6px 11px;font-size:12.5px;color:var(--bad);cursor:pointer}
 .kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
 .kpi{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:6px;min-width:0}
 .kpi .k{font-size:12px;font-weight:500;color:var(--muted);display:flex;gap:6px;align-items:center}
@@ -1233,7 +1239,7 @@ const AREAS={
  inativos:{n:'Inativos',t:'Quem não',s:'usa',d:'Quem tem o Clube e não usa: quem são, o que os diferencia de quem usa, hipóteses do porquê, quem nunca gerou, quem parou e quem voltou.',c:'var(--laranja)',st:['ok','Pronto'],
   r:[['inativos','Visão geral'],['inativos-fca','FCA do mês'],['inativos-perfil','Quem são'],['inativos-hipoteses','Hipóteses'],['inativos-nunca','Nunca gerou'],['inativos-parou','Pararam de gerar'],['inativos-voltou','Voltaram a usar']]},
  parceiros:{n:'Parceiros',t:'Uso por',s:'parceiro',d:'Como está cada parceiro e cada categoria do site: ranking, saúde (quem cresce, quem cai, quem parou), categorias e a ficha de cada parceiro.',c:'var(--verde)',st:['ok','Pronto'],
-  r:[['parceiros','Visão geral'],['parceiros-ranking','Ranking'],['parceiros-saude','Saúde dos parceiros'],['parceiros-categorias','Categorias'],['parceiros-ficha','Ficha do parceiro'],['parceiros-acoes','Ações do Clube'],['parceiros-checkin','Check-in parceiro',1],['parceiros-cadastro','Cadastro',1]]},
+  r:[['parceiros','Visão geral'],['parceiros-ranking','Ranking'],['parceiros-saude','Saúde dos parceiros'],['parceiros-categorias','Categorias'],['parceiros-ficha','Ficha do parceiro'],['parceiros-acoes','Ações do Clube'],['parceiros-vouchers','Controle de vouchers'],['parceiros-checkin','Check-in parceiro',1],['parceiros-cadastro','Cadastro',1]]},
  comunicacoes:{n:'Comunicações',t:'Desempenho das',s:'comunicações',d:'Newsletter, e-mail pontual, WhatsApp, push e in-app: quem recebeu, abriu e clicou, e quem gerou voucher do benefício divulgado.',c:'var(--vinho-esc)',st:['ok','Pronto'],
   r:[['comunicacoes','Canais'],['comunicacoes-mes','Visão geral mês a mês'],['comunicacoes-analisar','Analisar comunicação',1]],subs:['Newsletter','E-mail pontual','In-app','Push','WhatsApp','Visão geral mês a mês']},
  calculadora:{n:'Calculadoras',t:'Calculadoras do',s:'Clube',d:'Digite o CPF do sócio e veja quanto ele economizou nas farmácias parceiras e a retrospectiva de uso do Clube.',c:'var(--verde-esc, #2f7a4a)',st:['ok','Novo'],
@@ -2784,15 +2790,93 @@ function paBindCadastro(){libs();const up=document.getElementById('pa-up');if(up
   if(error){b.disabled=false;b.textContent='Erro';alert('Não salvou: '+error.message);return}await paCarregar(true);paRender('parceiros-cadastro')});
  document.querySelectorAll('[data-rm]').forEach(b=>b.onclick=async()=>{b.disabled=true;const {error}=await sb.rpc('salvar_ajuste_parceiro',{p_marca:b.dataset.rm,p_parceiro:'',p_categoria:'',p_subcategoria:''});if(!error){await paCarregar(true);paRender('parceiros-cadastro')}})}
 
+/* =====================================================================
+   Parceiros › Controle de vouchers
+   Promoções com quantidade limitada de códigos. Os administradores cadastram
+   o total e a data de entrada; os usos vêm do Relatório semanal (títulos
+   escolhidos para cada promoção) e o ajuste manual corrige a diferença.
+   ===================================================================== */
+const CV={d:null,ult:null,q:'',st:'todas',ed:null,f:null,busca:'',res:null,msg:null};
+async function cvCarregar(){const {data,error}=await sb.rpc('controle_vouchers_dados');if(error)throw error;CV.ult=data.ultima_semana;CV.d=(data.itens||[]).map(cvCalc)}
+function cvCalc(x){const usados=(x.portal||0)+(x.ajuste||0);const total=x.total;const rest=total!=null?total-usados:null;const ritmo=(x.ult4||0)/4;
+ const semanas=rest!=null&&rest>0&&ritmo>0?rest/ritmo:null;const pct=total?usados/total*100:null;
+ const st=!x.ativo?'inativa':total==null?'sem total':rest<=0?'esgotada':(rest<=total*0.1||(semanas!=null&&semanas<=4))?'acabando':!x.ult4?'sem uso':'ok';
+ const dif=x.estimativa!=null?x.estimativa-((x.ate_conferido||0)+(x.ajuste||0)):null;
+ return {...x,usados,rest,ritmo,semanas,pct,st,dif}}
+const CV_ST={ok:['No ritmo','var(--good,#2e7d32)'],acabando:['Acabando','#ed6e21'],esgotada:['Esgotada','var(--bad,#c62828)'],'sem uso':['Sem uso recente','var(--muted)'],'sem total':['Sem total','var(--muted)'],inativa:['Inativa','var(--muted)']};
+const cvData=d=>d?cuData(String(d).slice(0,10)):'—';
+function cvLista(){const q=nk(CV.q);return (CV.d||[]).filter(x=>(CV.st==='todas'?x.ativo:CV.st==='inativa'?!x.ativo:x.ativo&&x.st===CV.st)&&(!q||nk(x.marca+' '+x.promocao).includes(q))).sort((a,b)=>CV_ORD[a.st]-CV_ORD[b.st]||(b.pct??-1)-(a.pct??-1))}
+const CV_ORD={esgotada:0,acabando:1,ok:2,'sem uso':3,'sem total':4,inativa:5};
+function cvPagina(){const h='parceiros-vouchers';const L=CV.d||[];const at=L.filter(x=>x.ativo);
+ const n=s=>at.filter(x=>x.st===s).length;const lista=cvLista();
+ const chip=(k,t)=>`<button class="chip${CV.st===k?' on':''}" type="button" data-cv-st="${k}">${t}</button>`;
+ const tile=(k,v,d)=>`<div class="kpi"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+ const barra=x=>x.pct==null?'—':`<div class="cv-bar" title="${fmt(x.pct,1)}% usado"><i style="width:${Math.min(100,Math.max(0,x.pct))}%;background:${CV_ST[x.st][1]}"></i></div><small>${fmt(x.pct,0)}%</small>`;
+ const linha=x=>`<tr${CV.ed===x.id?' class="cv-sel"':''}><td>${esc(x.marca)}</td><td>${x.link?`<a href="${esc(x.link)}" target="_blank" rel="noopener">${esc(x.promocao)}</a>`:esc(x.promocao)}${x.obs?`<br><small class="hint">${esc(x.obs)}</small>`:''}<br><small class="hint">desde ${cvData(x.desde)}</small>${!x.titulos.length?'<br><small style="color:var(--bad,#c62828)">Sem título do semanal ligado</small>':''}</td><td class="n">${fmt(x.total)}</td><td class="n">${fmt(x.usados)}${x.ajuste?`<br><small class="hint">${fmt(x.portal)} no semanal ${x.ajuste>0?'+':'−'} ${fmt(Math.abs(x.ajuste))} ajuste</small>`:''}</td>
+  <td class="n"><b>${fmt(x.rest)}</b></td><td class="cv-pct">${barra(x)}</td><td class="n">${fmt(x.ritmo,x.ritmo&&x.ritmo<10?1:0)}</td><td class="n">${x.semanas==null?'—':x.semanas>52?'+1 ano':fmt(Math.floor(x.semanas))+' sem.'}</td>
+  <td class="n">${fmt(x.estimativa)}${x.dif?`<br><small class="hint" title="Página − usados até ${cvData(x.conferido_em)}">${x.dif>0?'+':''}${fmt(x.dif)}</small>`:''}</td>
+  <td><span class="cv-st" style="color:${CV_ST[x.st][1]}">● ${CV_ST[x.st][0]}</span></td>${ADMIN?`<td><button class="chip" type="button" data-cv-ed="${x.id}">Editar</button></td>`:''}</tr>`;
+ return shell(h,`<p class="answer">Quanto ainda resta de cada promoção com <b>quantidade limitada de códigos</b>: o total cadastrado menos os usos do Relatório semanal desde a data de entrada${ADMIN?', com ajuste manual quando a página do parceiro mostrar outro número':''}.</p>
+ <div class="kpis">${tile('Promoções acompanhadas',fmt(at.length),`relatório semanal até ${cvData(CV.ult)}`)}${tile('Acabando',fmt(n('acabando')),'até 10% do total ou menos de 4 semanas no ritmo atual')}${tile('Esgotadas',fmt(n('esgotada')),'usos já chegaram ao total')}${tile('Códigos restantes',fmt(at.reduce((s,x)=>s+(x.rest>0?x.rest:0),0)),'soma das promoções ativas')}</div>
+ ${CV.msg?`<div class="note">${CV.msg}</div>`:''}
+ ${ADMIN&&CV.ed!=null?cvForm():''}
+ <div class="card tablecard"><div class="cv-top"><h3>Promoções <small>${fmt(lista.length)}</small></h3>
+  <div class="chips">${chip('todas','Todas as ativas')}${chip('acabando','Acabando')}${chip('esgotada','Esgotadas')}${chip('ok','No ritmo')}${chip('sem uso','Sem uso recente')}${chip('inativa','Inativas')}</div>
+  <div class="cv-acoes"><input id="cv-q" placeholder="Buscar marca ou promoção" value="${esc(CV.q)}">${ADMIN?'<button class="btn" type="button" id="cv-novo">Adicionar promoção</button>':''}<button class="chip" type="button" id="cv-csv">Baixar CSV</button></div></div>
+  <p class="sub">Usados = usos no Relatório semanal desde a semana de entrada + ajuste manual. Ritmo = média de usos por semana nas últimas 4 semanas. Página = número que estava na página do parceiro na conferência; embaixo, a diferença para os usados até essa data (positivo: o portal está contando menos).</p>
+  ${lista.length?`<div class="tw"><table class="cmp cv-tab"><thead><tr><th>Marca</th><th>Promoção</th><th class="n">Total</th><th class="n">Usados</th><th class="n">Restam</th><th>% usado</th><th class="n">Ritmo/sem.</th><th class="n">Dura</th><th class="n">Página</th><th>Situação</th>${ADMIN?'<th></th>':''}</tr></thead><tbody>${lista.map(linha).join('')}</tbody></table></div>`:'<p class="hint">Nenhuma promoção neste filtro.</p>'}</div>`)}
+function cvForm(){const f=CV.f;const v=k=>esc(f[k]==null?'':String(f[k]));const inp=(k,t,tipo='text',ph='')=>`<label class="fld"><span>${t}</span><input data-cv="${k}" type="${tipo}" value="${v(k)}" placeholder="${ph}"></label>`;
+ const x=CV.ed==='novo'?null:(CV.d||[]).find(y=>y.id===CV.ed);
+ const tit=f.titulos.map((t,i)=>`<button class="chip on" type="button" data-cv-trm="${i}" title="Tirar">${esc(t[1])}${nk(t[1])!==nk(t[0])?` <small>(${esc(t[0])})</small>`:''} ✕</button>`).join('')||'<span class="hint">Nenhum título ligado: os usos ficam zerados até escolher.</span>';
+ const ja=new Set(f.titulos.map(t=>t[0]+'\t'+t[1]));
+ const res=CV.res==null?'':CV.res.length?`<div class="tw" style="max-height:260px"><table class="cmp"><thead><tr><th></th><th>Marca no semanal</th><th>Título no semanal</th><th class="n">Usos</th><th>Período</th></tr></thead><tbody>${CV.res.map((r,i)=>`<tr><td><button class="chip" type="button" data-cv-tadd="${i}"${ja.has(r.marca+'\t'+r.titulo)?' disabled':''}>${ja.has(r.marca+'\t'+r.titulo)?'Ligado':'Ligar'}</button></td><td>${esc(r.marca)}</td><td>${esc(r.titulo)}</td><td class="n">${fmt(r.usos)}</td><td><small>${cvData(r.de)} a ${cvData(r.ate)}</small></td></tr>`).join('')}</tbody></table></div>`:'<p class="hint">Nada encontrado no Relatório semanal.</p>';
+ return `<div class="card cv-form"><h3>${CV.ed==='novo'?'Nova promoção':'Editar promoção'}</h3>
+  <div class="cv-grid">${inp('marca','Marca')}${inp('promocao','Promoção')}${inp('link','Link da promoção (painel lojista)','url','https://...')}${inp('desde','No ar desde','date')}${inp('total','Total de códigos','number')}
+  ${inp('estimativa','Usos na página do parceiro','number')}${inp('conferido_em','Conferido em','date')}${inp('ajuste','Ajuste manual (+ ou −)','number','0')}${inp('obs','Observação')}
+  <label class="fld"><span>Situação</span><select data-cv="ativo"><option value="true"${f.ativo!==false?' selected':''}>Ativa</option><option value="false"${f.ativo===false?' selected':''}>Inativa</option></select></label></div>
+  ${x&&x.estimativa!=null&&x.conferido_em?`<p class="hint">Até ${cvData(x.conferido_em)} o semanal soma <b>${fmt(x.ate_conferido)}</b> usos e a página mostrava <b>${fmt(x.estimativa)}</b>. <button class="chip" type="button" id="cv-igualar">Igualar à página (ajuste ${fmt(x.estimativa-x.ate_conferido)})</button></p>`:''}
+  <h4 style="margin:14px 0 6px">Títulos do Relatório semanal que contam como uso</h4>
+  <div class="chips">${tit}</div>
+  <div class="cv-acoes" style="margin-top:10px"><input id="cv-busca" placeholder="Buscar título no semanal (ex.: ${esc(f.promocao||'Netshoes')})" value="${esc(CV.busca)}"><button class="chip" type="button" id="cv-buscar">Buscar</button></div>${res}
+  <div class="adm-acoes" style="margin-top:14px"><button class="btn" type="button" id="cv-salvar">Salvar</button><button class="chip" type="button" id="cv-cancelar">Cancelar</button>${CV.ed!=='novo'?'<button class="rem" type="button" id="cv-apagar">Apagar promoção</button>':''}<span class="adm-err" hidden></span></div></div>`}
+function cvAbrir(id){CV.ed=id;CV.res=null;CV.busca='';const x=id==='novo'?null:CV.d.find(y=>y.id===id);
+ CV.f=x?{id:x.id,marca:x.marca,promocao:x.promocao,link:x.link,desde:x.desde,total:x.total,estimativa:x.estimativa,conferido_em:x.conferido_em,ajuste:x.ajuste,obs:x.obs,ativo:x.ativo,titulos:x.titulos.map(t=>[t[0],t[1]])}:{marca:'',promocao:'',link:'',desde:'',total:'',estimativa:'',conferido_em:'',ajuste:0,obs:'',ativo:true,titulos:[]};
+ if(id==='novo'||!x.titulos.length)CV.busca=x?x.promocao.replace(/\(somente\)/i,'').trim():'';paRender('parceiros-vouchers');scrollTo(0,0)}
+function cvLeForm(){document.querySelectorAll('[data-cv]').forEach(e=>{const k=e.dataset.cv;CV.f[k]=k==='ativo'?e.value==='true':e.value})}
+async function cvBuscar(){cvLeForm();const el=document.getElementById('cv-busca');CV.busca=el?el.value.trim():CV.busca;if(CV.busca.length<2){CV.res=null;paRender('parceiros-vouchers');return}
+ const {data,error}=await sb.rpc('controle_vouchers_titulos',{p_busca:CV.busca});CV.res=error?[]:data||[];PA.keep=true;paRender('parceiros-vouchers')}
+function cvCsv(){const cab=['Marca','Promoção','Link','Desde','Total','Usos no semanal','Ajuste','Usados','Restam','% usado','Usos por semana (4 sem.)','Página do parceiro','Conferido em','Situação'];
+ const q=s=>{s=s==null?'':String(s);return /[;"\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s};
+ const L=cvLista().map(x=>[x.marca,x.promocao,x.link,cvData(x.desde),x.total,x.portal,x.ajuste,x.usados,x.rest,x.pct==null?'':fmt(x.pct,1),fmt(x.ritmo,1),x.estimativa,cvData(x.conferido_em),CV_ST[x.st][0]].map(q).join(';'));
+ const url=URL.createObjectURL(new Blob(['﻿'+[cab.join(';'),...L].join('\n')],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='controle_de_vouchers.csv';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),2000)}
+function cvBind(){const h='parceiros-vouchers';
+ document.querySelectorAll('[data-cv-st]').forEach(b=>b.onclick=()=>{CV.st=b.dataset.cvSt;PA.keep=true;paRender(h)});
+ const q=document.getElementById('cv-q');if(q){q.oninput=()=>{CV.q=q.value;clearTimeout(cvBind.t);cvBind.t=setTimeout(()=>{PA.keep=true;paRender(h);const e=document.getElementById('cv-q');if(e){e.focus();e.setSelectionRange(e.value.length,e.value.length)}},300)}}
+ const csv=document.getElementById('cv-csv');if(csv)csv.onclick=cvCsv;
+ const nv=document.getElementById('cv-novo');if(nv)nv.onclick=()=>cvAbrir('novo');
+ document.querySelectorAll('[data-cv-ed]').forEach(b=>b.onclick=()=>cvAbrir(+b.dataset.cvEd));
+ if(CV.ed==null)return;
+ document.querySelectorAll('[data-cv-trm]').forEach(b=>b.onclick=()=>{cvLeForm();CV.f.titulos.splice(+b.dataset.cvTrm,1);PA.keep=true;paRender(h)});
+ document.querySelectorAll('[data-cv-tadd]').forEach(b=>b.onclick=()=>{cvLeForm();const r=CV.res[+b.dataset.cvTadd];CV.f.titulos.push([r.marca,r.titulo]);PA.keep=true;paRender(h)});
+ const bb=document.getElementById('cv-buscar');if(bb)bb.onclick=cvBuscar;const bi=document.getElementById('cv-busca');if(bi)bi.onkeydown=e=>{if(e.key==='Enter')cvBuscar()};
+ const ig=document.getElementById('cv-igualar');if(ig)ig.onclick=()=>{cvLeForm();const x=CV.d.find(y=>y.id===CV.ed);CV.f.ajuste=x.estimativa-x.ate_conferido;PA.keep=true;paRender(h)};
+ document.getElementById('cv-cancelar').onclick=()=>{CV.ed=null;CV.res=null;PA.keep=true;paRender(h)};
+ const err=document.querySelector('.cv-form .adm-err');const erro=m=>{err.textContent=m;err.hidden=false};
+ document.getElementById('cv-salvar').onclick=async e=>{cvLeForm();const f=CV.f;if(!f.marca.trim()||!f.promocao.trim())return erro('Informe a marca e a promoção.');
+  e.target.disabled=true;const {error}=await sb.rpc('controle_vouchers_salvar',{p:{...f,id:CV.ed==='novo'?null:CV.ed}});
+  if(error){e.target.disabled=false;return erro('Não salvou: '+error.message)}CV.msg=`Promoção <b>${esc(f.promocao)}</b> salva.`;CV.ed=null;CV.res=null;await cvCarregar();paRender(h);CV.msg=null};
+ const ap=document.getElementById('cv-apagar');if(ap)ap.onclick=async()=>{if(!confirm(`Apagar a promoção "${CV.f.promocao}" do controle? Os usos do relatório semanal não mudam.`))return;
+  const {error}=await sb.rpc('controle_vouchers_apagar',{p_id:CV.ed});if(error)return erro('Não apagou: '+error.message);CV.msg=`Promoção <b>${esc(CV.f.promocao)}</b> apagada do controle.`;CV.ed=null;await cvCarregar();paRender(h);CV.msg=null}}
+
 /* ---------- roteamento ---------- */
-const PA_PAGES={parceiros:paVisao,'parceiros-ranking':paRanking,'parceiros-saude':paSaude,'parceiros-categorias':paCategorias,'parceiros-ficha':paFicha,'parceiros-cadastro':paCadastro,'parceiros-acoes':acPagina,'parceiros-checkin':ciPagina};
+const PA_PAGES={parceiros:paVisao,'parceiros-ranking':paRanking,'parceiros-saude':paSaude,'parceiros-categorias':paCategorias,'parceiros-ficha':paFicha,'parceiros-cadastro':paCadastro,'parceiros-acoes':acPagina,'parceiros-vouchers':cvPagina,'parceiros-checkin':ciPagina};
 function paRender(h){const y=scrollY;app.innerHTML=PA_PAGES[h]();paBind(()=>paRender(h));
  document.querySelectorAll('[data-ord]').forEach(b=>b.onclick=()=>{PA.ord=b.dataset.ord;paRender(h)});
  document.querySelectorAll('[data-gr]').forEach(b=>b.onclick=()=>{PA.grupo=b.dataset.gr;paRender(h)});
  document.querySelectorAll('[data-catb]').forEach(b=>b.onclick=()=>{PA.cat=b.dataset.catb;paRender(h)});
  document.querySelectorAll('a[data-cat]').forEach(a=>a.onclick=()=>{PA.cat=a.dataset.cat});
  const f=document.getElementById('pa-f');if(f)f.onchange=()=>{if(PA.d.info.has(f.value)){PA.sel=f.value;PA.edCad=false;PA.edRow=null;paRender(h)}};
- if(h==='parceiros-ficha'){paFichaSemanas();paBindFicha()}if(h==='parceiros-acoes')acBind();if(h==='parceiros-checkin')ciBind();if(h==='parceiros-cadastro')paBindCadastro();
+ if(h==='parceiros-ficha'){paFichaSemanas();paBindFicha()}if(h==='parceiros-acoes')acBind();if(h==='parceiros-checkin')ciBind();if(h==='parceiros-cadastro')paBindCadastro();if(h==='parceiros-vouchers')cvBind();
  if(PA.keep)scrollTo(0,y);PA.keep=false}
 async function rotaParceiros(h){if(h==='parceiros-enviar'){location.hash='parceiros-cadastro';return}if((h==='parceiros-cadastro'||h==='parceiros-checkin')&&!ADMIN){location.hash='parceiros';return}if(!PA_PAGES[h]){location.hash='parceiros';return}
  if(!PA.d){app.innerHTML=shell(h,'<p class="carregando">Carregando os parceiros…</p>');
@@ -2801,6 +2885,9 @@ async function rotaParceiros(h){if(h==='parceiros-enviar'){location.hash='parcei
  if(!PA.d.meses.length){app.innerHTML=shell(h,semDados());return}
  if(h==='parceiros-checkin'&&!CI.B){app.innerHTML=shell(h,'<p class="carregando">Carregando…</p>');
   try{await ciCarregar()}catch(e){app.innerHTML=shell(h,`<div class="note">Não foi possível carregar: ${esc(e.message||e)}</div>`);return}
+  if((location.hash||'#home').slice(1)!==h)return}
+ if(h==='parceiros-vouchers'&&!CV.d){app.innerHTML=shell(h,'<p class="carregando">Carregando o controle de vouchers…</p>');
+  try{await cvCarregar()}catch(e){app.innerHTML=shell(h,`<div class="note">Não foi possível carregar o controle de vouchers: ${esc(e.message||e)}${/function|schema cache|does not exist/i.test(e.message||'')?'. Falta rodar o 62_controle_vouchers.sql no Supabase.':''}</div>`);return}
   if((location.hash||'#home').slice(1)!==h)return}
  if(h==='parceiros-acoes'&&!AC.d){app.innerHTML=shell(h,'<p class="carregando">Carregando as ações…</p>');
   try{await acCarregar()}catch(e){app.innerHTML=shell(h,`<div class="note">Não foi possível carregar as ações: ${esc(e.message||e)}${/function|schema cache|does not exist/i.test(e.message||'')?'. Confira se o arquivo 43_parceiros_ficha_acoes.sql já foi rodado no Supabase.':''}</div>`);return}
