@@ -1299,6 +1299,9 @@ const CLUBE_OUTROS_M='Clube do Assinante (outros)';
 function marcaDoClube(marca,desc,titulo){if(!ehMarcaClube(marca))return marca;const t=normL(titulo).replace(/\s+/g,'');
  if(t.includes('espacolaser'))return 'Espaçolaser';if(t.includes('magalu'))return 'Magalu';
  if(ehCortesia(marca,desc,titulo))return marca;if(ehPlanetaDesconto(marca,desc,titulo))return PLANETA;return CLUBE_OUTROS_M}
+/* cadastro: benefício de marca própria cadastrado dentro do Clube (ex.: Espaçolaser, Magalu) vai para a marca dele; cortesias e brindes ficam no Clube */
+function parceiroCad(parc,promo,desc,marcas){if(!ehMarcaClube(parc))return parc;const m=marcaDoClube(parc,desc,promo);if(m==='Espaçolaser'||m==='Magalu')return m;
+ if(ehCortesia(parc,desc,promo))return parc;const k=nk(baseNome(promo));if(k&&marcas){for(const x of marcas)if(!ehMarcaClube(x)&&x!==CLUBE_OUTROS_M&&nk(x)===k)return x}return parc}
 const ehPlanetaDesconto=(marca,desc,titulo)=>ehMarcaClube(marca)&&normL(titulo).includes('planeta atlantida')&&!ehCortesia(marca,desc,titulo);
 const FARMACIAS=new Set(['Droga Raia','Farmácia Pague Menos','Farmácias Pague Menos','Drogaria Araujo','Drogarias Pacheco','Drogaria Pacheco','Drogaria São Paulo','Farmácias Droga Raia e Drogasil','Farmácias Raia e Drogasil'].map(normL));
 const ATIVAS=new Set(['ATIVO','SUSPENSA','PERIODO ENTREGUE']),CANCELADAS=new Set(['CANCELADO','DESATIVADO PARA SEMPRE']);
@@ -2467,6 +2470,7 @@ const moda=a=>{const m=new Map();a.filter(Boolean).forEach(x=>m.set(x,(m.get(x)|
 async function paCarregar(forcar){if(PA.d&&!forcar)return;const {data,error}=await sb.rpc('dados_parceiros');if(error)throw error;
  const D={cadEm:data.cadastro_em||null,meses:[...new Set(data.meses.map(r=>r[0]))].sort(),uso:new Map(),cad:data.cadastro||[],aj:new Map((data.ajustes||[]).map(a=>[a.marca,a])),prod:new Set([...(data.produtoras||[]),PLANETA])};
  data.meses.forEach(([m,marca,v,p])=>{marca=marcaAtual(conserta(marca));if(marca==='GZH')marca=CLUBE_MARCA; /* GZH = nome da marca do Clube até ago/2025 */let u=D.uso.get(marca);if(!u){u={};D.uso.set(marca,u)}const x=u[m]||(u[m]={v:0,p:0});x.v+=v;x.p+=p});
+ D.cad.forEach(c=>{const n=parceiroCad(c.parceiro,c.promocao,c.descricao,D.uso.keys());if(n!==c.parceiro)c.parceiro=n});
  D.idx=new Map();D.cad.forEach(c=>{[nk(c.parceiro),nk(baseNome(c.parceiro))].forEach(k=>{if(!k)return;const l=D.idx.get(k)||[];if(!l.includes(c))l.push(c);D.idx.set(k,l)})});
  D.info=new Map();[...D.uso.keys()].forEach(m=>D.info.set(m,infoMarca(D,m)));
  D.cats=[...new Set(D.cad.flatMap(c=>catsDe(c.categoria)))].sort((a,b)=>a.localeCompare(b,'pt-BR'));
@@ -2768,7 +2772,7 @@ async function lerListaParceiros(file){let linhas;
  if(ix.categoria<0)throw new Error('Não encontrei a coluna Categorias.');
  const out=[];let status='Ativo';for(let r=hi+1;r<linhas.length;r++){const L=(linhas[r]||[]).map(x=>conserta(String(x??'')).trim());const v=k=>ix[k]>=0?L[ix[k]]||'':'';
   if(!L.some(Boolean))continue;if(normU(v('parceiro')).startsWith('ENCERRADAS')){status='Encerrado ou pausado';continue}if(!v('parceiro'))continue;
-  out.push({parceiro:v('parceiro'),promocao:v('promocao'),contato:v('contato'),responsavel:v('responsavel'),gargalos:v('gargalos'),modo:v('modo'),local:v('local'),categoria:v('categoria'),subcategoria:v('subcategoria'),descricao:v('descricao'),link:v('link'),premium:/^s/i.test(v('premium')),status})}
+  out.push({parceiro:parceiroCad(v('parceiro'),v('promocao'),v('descricao')),promocao:v('promocao'),contato:v('contato'),responsavel:v('responsavel'),gargalos:v('gargalos'),modo:v('modo'),local:v('local'),categoria:v('categoria'),subcategoria:v('subcategoria'),descricao:v('descricao'),link:v('link'),premium:/^s/i.test(v('premium')),status})}
  if(!out.length)throw new Error('A lista não tem parceiros.');return out}
 function paBindCadastro(){libs();const up=document.getElementById('pa-up');if(up)up.onchange=async e=>{const f=e.target.files[0];if(!f)return;const box=document.getElementById('pa-upr');box.innerHTML='<p class="carregando">Lendo…</p>';
   try{const rows=await lerListaParceiros(f);const at=rows.filter(r=>r.status==='Ativo');const semCat=rows.filter(r=>!r.categoria).length;
