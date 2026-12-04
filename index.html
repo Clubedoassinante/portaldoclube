@@ -1676,7 +1676,9 @@ function plat(y,m){return (SEM.dados.plataforma||[]).find(r=>r.m===`${y}-${pad2(
 /* números mensais do relatório: meses fechados vêm da base de vouchers de Clube em números › Enviar mês, com a regra do semanal (farmácias contam,
    só a conta de testes sai); se faltar, a última base do mês enviada no próprio semanal.
    Não usa os números do Clube em números, que seguem outras regras (sem farmácias). */
-function mtdDoMes(y,m){const k=`${y}-${pad2(m)}`;let r=null;for(const w of SEM.dados.semanas){const t=w.mtd;if(t&&!t.antiga&&(t.mes||w.f.slice(0,7))===k&&(!r||w.f>r.f))r={f:w.f,usos:t.usos,unicos:t.unicos}}return r}
+function mtdDoMes(y,m){const k=`${y}-${pad2(m)}`;let r=null;for(const w of SEM.dados.semanas){const t=w.mtd;if(!t||t.antiga)continue;
+ if((t.mes||w.f.slice(0,7))===k&&(!r||w.f>r.f))r={f:w.f,usos:t.usos,unicos:t.unicos};
+ const a=t.anterior;if(a&&a.mes===k&&a.completo){const f=k+'-99';if(!r||f>r.f)r={f,usos:a.usos,unicos:a.unicos}}}return r}
 function mesNum(y,m,k,soFechado){const P=plat(y,m);const v=P[k==='usos'?'usos':'usuarios'];if(v!=null)return v;
  const t=soFechado?null:mtdDoMes(y,m);return t?(k==='usos'?t.usos:t.unicos):null}
 function carteiraMes(y,m){const c=plat(y,m).carteira;if(c)return c;const r=(typeof M!=='undefined'?M:[]).find(x=>x.m===`${y}-${pad2(m)}`);return r&&r.pessoas||null}
@@ -1930,22 +1932,37 @@ async function lerSemana(file){let linhas;
  const hi=linhas.slice(0,10).findIndex(r=>(r||[]).some(x=>normU(x)==='MARCA'));
  if(hi<0)throw new Error('Não encontrei a coluna Marca. Envie a base exportada (com Nome, CPF, Marca, Título e Descrição do cupom).');
  const h=linhas[hi].map(normU);const col=f=>h.findIndex(f);
- const iN=col(x=>x.startsWith('NOME')),iC=col(x=>x==='CPF'),iM=col(x=>x==='MARCA'),iT=col(x=>x.startsWith('TITULO')),iD=col(x=>x.startsWith('DESCRI')),iQ=col(x=>x==='PRODUTOS'||x.startsWith('QUANTIDADE')||x==='QTD');
+ const iN=col(x=>x.startsWith('NOME')),iC=col(x=>x==='CPF'),iM=col(x=>x==='MARCA'),iT=col(x=>x.startsWith('TITULO')),iD=col(x=>x.startsWith('DESCRI')),iQ=col(x=>x==='PRODUTOS'||x.startsWith('QUANTIDADE')||x==='QTD'),iDt=col(x=>x.startsWith('DATA'));
  if(iT<0)throw new Error('Não encontrei a coluna Título.');if(iN<0&&iC<0)throw new Error('Não encontrei as colunas Nome e CPF, que contam os usuários únicos.');
  const lim=s=>String(s??'').replace(/\s+/g,' ').trim();
- const itens=new Map(),pess=new Set();let usos=0,admin=0,farm=0,cort=0;
+ const itens=new Map(),pess=new Set(),regs=[];let usos=0,admin=0,farm=0,cort=0;
  for(let r=hi+1;r<linhas.length;r++){if(!linhas[r])continue;const L=linhas[r].map(conserta);let marca=lim(L[iM]);if(!marca)continue;
   // quantidade de vouchers da linha (exportação da plataforma traz a coluna Produtos; a base do relatório traz uma linha por voucher)
   const q=iQ>=0?Math.max(1,parseInt(String(L[iQ]??'').replace(/\D/g,''),10)||1):1;
   if(ehAdminC(iN>=0?L[iN]:'',iC>=0?L[iC]:null)){admin+=q;continue} // conta de testes: "ADMIN C" ou "ADMIN CLUBE"
   if(FARMACIAS.has(normL(marca)))farm+=q; // farmácias contam no Relatório semanal (só informativo)
   // marca Clube do Assinante: só as ações de cortesia ficam como "Clube"; desconto no Planeta Atlântida vai para eventos; dica de filme, lojas etc. viram "Clube do Assinante (outros)"
-  if(ehMarcaClube(marca)){const dd=iD>=0?L[iD]:'';if(ehCortesia(marca,dd,L[iT])){cort+=q;marca=CLUBE_MARCA}else marca=ehPlanetaDesconto(marca,dd,L[iT])?PLANETA:CLUBE_OUTROS}
-  usos+=q;pess.add((iN>=0?normU(L[iN]):'')+'|'+lim(iC>=0?L[iC]:''));
+  let ehC=false;if(ehMarcaClube(marca)){const dd=iD>=0?L[iD]:'';if(ehCortesia(marca,dd,L[iT])){cort+=q;ehC=true;marca=CLUBE_MARCA}else marca=ehPlanetaDesconto(marca,dd,L[iT])?PLANETA:CLUBE_OUTROS}
+  const pk=(iN>=0?normU(L[iN]):'')+'|'+lim(iC>=0?L[iC]:'');usos+=q;pess.add(pk);
   const titulo=lim(L[iT])||marca;const k=marca+'\t'+titulo;const g=itens.get(k)||{marca,titulo,premium:false,usos:0};g.usos+=q;
-  if(iD>=0&&normL(L[iD]).includes('premium'))g.premium=true;itens.set(k,g)}
+  const prem=iD>=0&&normL(L[iD]).includes('premium');if(prem)g.premium=true;itens.set(k,g);
+  // dia de cada uso: separa os meses quando a base cruza a virada (fim de um mês e início do outro)
+  const d=iDt>=0?coDiaDe(L[iDt]):null;if(d!=null)regs.push([d,pk,marca,titulo,prem,q,ehC])}
  if(!usos)throw new Error(`${file.name} não tem nenhum uso válido.`);
- return {arquivo:file.name,usos,unicos:pess.size,admin,farm,cort,itens:[...itens.values()],...periodoDoArquivo(file.name)}}
+ return {arquivo:file.name,usos,unicos:pess.size,admin,farm,cort,itens:[...itens.values()],regs:regs.length===usosComData(regs,usos)?regs:null,...periodoDoArquivo(file.name)}}
+function usosComData(regs,usos){let n=0;for(const r of regs)n+=r[5];return n===usos?regs.length:-1} // só separa por mês se todas as linhas têm data
+/* recorte de uma base num mês (k = 'AAAA-MM'), pelas datas das linhas */
+function recorteMes(b,k){const itens=new Map(),pess=new Set();let usos=0,cort=0,d1=null,d2=null;
+ for(const [d,pk,marca,titulo,prem,q,ehC] of b.regs){const x=new Date(d*864e5);if(`${x.getUTCFullYear()}-${pad2(x.getUTCMonth()+1)}`!==k)continue;
+  usos+=q;pess.add(pk);if(ehC)cort+=q;const dia=x.getUTCDate();d1=d1==null?dia:Math.min(d1,dia);d2=d2==null?dia:Math.max(d2,dia);
+  const kk=marca+'\t'+titulo;const g=itens.get(kk)||{marca,titulo,premium:false,usos:0};g.usos+=q;if(prem)g.premium=true;itens.set(kk,g)}
+ return {arquivo:b.arquivo,usos,unicos:pess.size,cort,itens:[...itens.values()],admin:0,farm:0,diaIni:d1,diaFim:d2}}
+function mesAntes(k){const y=+k.slice(0,4),m=+k.slice(5,7);return m===1?`${y-1}-12`:`${y}-${pad2(m-1)}`}
+/* base do mês do envio: quando a semana cruza a virada, o mês do fim fica só com os dias dele e o mês anterior fecha à parte */
+function mesesDoEnvio(E){const mm=E.mes;if(!mm||!E.fim)return {atual:mm||null,anterior:null};const fk=E.fim.slice(0,7),ak=mesAntes(fk);
+ if(!mm.regs)return {atual:mm,anterior:null,semData:E.inicio&&E.inicio.slice(0,7)!==fk};
+ const atual=Object.assign(recorteMes(mm,fk),{admin:mm.admin,farm:mm.farm});if(atual.usos===mm.usos)return {atual:mm,anterior:null};
+ const ant=recorteMes(mm,ak);return {atual,anterior:ant.usos?Object.assign(ant,{mes:ak,completo:ant.diaIni===1}):null,fora:mm.usos-atual.usos-ant.usos}}
 /* nome no formato "dia de início-dia do fim-ano" (ex.: 23-29-2026): os meses vêm do calendário.
    Procura, no ano, a semana que termina no dia do fim e começa no dia do início (preferindo sexta a quinta)
    e fica com a mais próxima da semana seguinte à última enviada. */
@@ -1963,19 +1980,25 @@ function periodoDoArquivo(nome){const hoje=new Date();
  if(m){let [,m1,d1,m2,d2]=m.map(Number);let y1=ano,y2=ano;if(m1===12&&m2===1)y1=ano-1;
   const a=new Date(y1,m1-1,d1),b=new Date(y2,m2-1,d2);if(!isNaN(a)&&!isNaN(b)&&b>=a&&a.getMonth()===m1-1&&b.getMonth()===m2-1)return {inicio:iso(a),fim:iso(b),doNome:true}}
  const L=SEM.dados.semanas;const ini=L.length?addDias(L[L.length-1].f,1):iso(hoje);return {inicio:ini,fim:addDias(ini,6),doNome:false}}
-function resumoMes(e){if(!e)return null;const prod=SEM.prod;
+function resumoMes(e,mes){if(!e)return null;const prod=SEM.prod;
  const parc=agrupa(e.itens,it=>it.marca).slice(0,5).map(p=>[p.k,p.usos]);
  const ev=agrupa(e.itens.filter(it=>prod.has(it.marca)),it=>it.marca+'\t'+it.titulo).slice(0,5).map(p=>[p.cols[0],p.cols[1].trim(),p.usos]);
- return {usos:e.usos,unicos:e.unicos,mes:SEM.envio&&SEM.envio.fim?SEM.envio.fim.slice(0,7):undefined,parceiros:parc,eventos:ev}}
+ return {usos:e.usos,unicos:e.unicos,mes:mes||(SEM.envio&&SEM.envio.fim?SEM.envio.fim.slice(0,7):undefined),parceiros:parc,eventos:ev}}
 function desenharEnvio(){const E=SEM.envio,box=document.getElementById('wprev');if(!box)return;
  if(E.lendo){box.innerHTML='<p class="carregando">Lendo o arquivo…</p>';return}
  const err=[E.erro,E.erroMes].filter(Boolean).map(x=>`<div class="note">${esc(x)}</div>`).join('');
  if(!E.sem){box.innerHTML=err+(E.mes?'<p class="hint">Base do mês lida. Falta a Base da semana.</p>':'');return}
- const e=E.sem,mm=E.mes;const L=SEM.dados.semanas;const sobre=L.filter(s=>!(s.f<E.inicio||s.i>E.fim));
+ const e=E.sem,MS=mesesDoEnvio(E),mm=MS.atual,an=MS.anterior;const L=SEM.dados.semanas;const sobre=L.filter(s=>!(s.f<E.inicio||s.i>E.fim));
  const top=agrupa(e.itens,it=>it.marca).slice(0,5);const dd=E.fim>=E.inicio?dias(E.inicio,E.fim):0;
  const fimD=dt(E.fim);const mesLab=`${MESN[fimD.getMonth()].toLowerCase()}/${fimD.getFullYear()}`;
- const avisoNomeMes=mm&&mm.diaFim!=null&&(mm.diaIni!==1||mm.diaFim!==fimD.getDate())?`<div class="note">O nome da base do mês (${esc(mm.arquivo)}) indica do dia ${pad2(mm.diaIni)} ao dia ${pad2(mm.diaFim)}; o esperado é de 01 a ${pad2(fimD.getDate())}. Confira se é o arquivo certo.</div>`:'';
- const avisoMes=mm&&mm.usos<e.usos?`<div class="note">A base do mês tem menos usos que a da semana. Confira se é o arquivo do dia 1º até ${pad2(fimD.getDate())}/${pad2(fimD.getMonth()+1)}.</div>`:'';
+ const avisoNomeMes=mm&&!an&&mm.diaFim!=null&&(mm.diaIni!==1||mm.diaFim!==fimD.getDate())?`<div class="note">O nome da base do mês (${esc(mm.arquivo)}) indica do dia ${pad2(mm.diaIni)} ao dia ${pad2(mm.diaFim)}; o esperado é de 01 a ${pad2(fimD.getDate())}. Confira se é o arquivo certo.</div>`:'';
+ const mAnt=dt(E.fim);mAnt.setDate(0);const antLab=`${MESN[mAnt.getMonth()].toLowerCase()}/${mAnt.getFullYear()}`,cruza=E.inicio&&E.inicio.slice(0,7)!==E.fim.slice(0,7);
+ const virada=()=>an?`<div class="label" style="margin-top:14px">Mês fechado · ${antLab}</div><div class="sec" style="margin:8px 0 12px">${KPI('','usos',fmt(an.usos),'','','Total do mês')}${KPI('','usuarios-semana',fmt(an.unicos),'','','Usuários únicos do mês')}${KPI('','usos-por-usuario',fmt(an.usos/an.unicos,2),'')}${KPI('','cortesia',fmt(an.cort),'','','Usos de cortesia no mês')}</div>`
+  +(an.completo?`<p class="hint">A semana cruza a virada: <b>${antLab}</b> fecha com os dias ${pad2(an.diaIni)} a ${pad2(an.diaFim)} desta base e <b>${mesLab}</b> abre só com os dias dele.</p>`:`<div class="note">A base tem dias de ${antLab}, mas não desde o dia 1º (começa no dia ${pad2(an.diaIni)}). ${mesLab[0].toUpperCase()+mesLab.slice(1)} fica só com os dias dele; ${antLab} não é fechado por esta base.</div>`)
+  +(MS.fora?`<div class="note">${fmt(MS.fora)} usos da base são de outros meses e ficaram de fora.</div>`:'')
+  :MS.semData?`<div class="note">A semana cruza a virada do mês, mas a base do mês não tem a coluna de data: não dá para separar ${antLab} de ${mesLab}. Envie a base com a Data de ativação.</div>`
+  :(cruza&&mm?`<p class="hint">A semana cruza a virada: a base do mês só tem dias de ${mesLab}. ${antLab[0].toUpperCase()+antLab.slice(1)} fecha com a base da semana anterior ou com o Clube em números.</p>`:'');
+ const avisoMes=mm&&!an&&!cruza&&mm.usos<e.usos?`<div class="note">A base do mês tem menos usos que a da semana. Confira se é o arquivo do dia 1º até ${pad2(fimD.getDate())}/${pad2(fimD.getMonth()+1)}.</div>`:'';
  box.innerHTML=err+`<div class="card"><h3>Conferir antes de salvar</h3>
  <div class="bar" style="position:static;box-shadow:none;padding:0;border:0;margin:8px 0 14px"><label class="fld"><span>Início (sexta)</span><input type="date" id="wi" value="${E.inicio}"></label><label class="fld"><span>Fim (quinta)</span><input type="date" id="wfim" value="${E.fim}"></label></div>
  ${E.doNome?'':'<div class="note">Não reconheci o período no nome do arquivo. Confira as datas acima.</div>'}
@@ -1987,18 +2010,20 @@ function desenharEnvio(){const E=SEM.envio,box=document.getElementById('wprev');
  <p class="hint">Top 5 parceiros da semana: ${top.map(p=>`${esc(p.k)} (${fmt(p.usos)})`).join(', ')}.</p>${(()=>{const nv=produtorasNovas(e.itens,mm?mm.itens:[]);return nv.length?`<p class="hint">Produtoras de eventos novas, reconhecidas pelo nome: <b>${nv.map(esc).join(', ')}</b>. Entram no ranking de Eventos ao salvar.</p>`:''})()}
  <div class="label" style="margin-top:14px">Mês até a data · ${mm?esc(mm.arquivo):'não enviada'}</div>
  ${mm?`<div class="sec" style="margin:8px 0 12px">${KPI('','usos',fmt(mm.usos),'','','Total do mês')}${KPI('','usuarios-semana',fmt(mm.unicos),'','','Usuários únicos do mês')}${KPI('','usos-por-usuario',fmt(mm.usos/mm.unicos,2),'')}${KPI('','admin-c',fmt(mm.admin),'','','Fora: conta de testes')}${KPI('','farmacias',fmt(mm.farm),'','','Farmácias (incluídas)')}${KPI('','cortesia',fmt(mm.cort),'','','Usos de cortesia no mês')}</div>${avisoMes}${avisoNomeMes}
-  <p class="hint">Vai para o bloco de <b>${mesLab}</b>. Top 5 parceiros do mês: ${resumoMes(mm).parceiros.map(p=>`${esc(p[0])} (${fmt(p[1])})`).join(', ')}.</p>`
-  :`<p class="hint">Sem a base do mês, o bloco do mês fica ${sobre.some(s=>s.i===E.inicio&&s.mtd)?'com o que já estava salvo':'vazio'}. Dá para enviar depois: é só mandar a semana de novo com as duas bases.</p>`}
+  <p class="hint">Vai para o bloco de <b>${mesLab}</b>${an?` (só os dias ${pad2(mm.diaIni||1)} a ${pad2(mm.diaFim||fimD.getDate())})`:''}. Top 5 parceiros do mês: ${resumoMes(mm).parceiros.map(p=>`${esc(p[0])} (${fmt(p[1])})`).join(', ')}.</p>${virada()}`
+  :`${virada()}<p class="hint">Sem a base do mês, o bloco do mês fica ${sobre.some(s=>s.i===E.inicio&&s.mtd)?'com o que já estava salvo':'vazio'}. Dá para enviar depois: é só mandar a semana de novo com as duas bases.</p>`}
  <button class="btn" id="wsalvar" type="button">Salvar semana</button> <span class="hint" id="wsmsg"></span></div>`;
  document.getElementById('wi').onchange=x=>{E.inicio=x.target.value;desenharEnvio()};document.getElementById('wfim').onchange=x=>{E.fim=x.target.value;desenharEnvio()};
  document.getElementById('wsalvar').onclick=salvarSemana}
 async function salvarSemana(){const E=SEM.envio,e=E.sem,b=document.getElementById('wsalvar'),m=document.getElementById('wsmsg');
  if(!E.inicio||!E.fim||E.fim<E.inicio){m.textContent='Confira as datas.';return}
  b.disabled=true;m.textContent='Salvando…';
- const nv=produtorasNovas(e.itens,E.mes?E.mes.itens:[]);
+ const nv=produtorasNovas(e.itens,E.mes?E.mes.itens:[]);const MS=mesesDoEnvio(E),mm=MS.atual,an=MS.anterior&&MS.anterior.completo?MS.anterior:null;
+ if(MS.semData){b.disabled=false;m.textContent='A semana cruza a virada do mês: envie a base do mês com a coluna de data para separar os meses.';return}
  if(nv.length){const r=await sb.rpc('salvar_produtoras',{p_lista:[...SEM.prod,...nv]});if(r.error){b.disabled=false;m.textContent='Não salvou: '+r.error.message;return}nv.forEach(x=>SEM.prod.add(x))}
- if(E.mes){const r=await sb.rpc('salvar_cortesia',{p_mes:E.fim.slice(0,7)+'-01',p_valor:E.mes.cort,p_ate:E.fim});if(r.error){b.disabled=false;m.textContent='Não salvou a cortesia: '+r.error.message;return}}
- const {error}=await sb.rpc('salvar_semana',{p:{inicio:E.inicio,fim:E.fim,usos:e.usos,unicos:e.unicos,excluidos:e.admin,itens:e.itens,mtd:E.mes?resumoMes(E.mes):null}});
+ if(an){const fimAnt=dt(E.fim);fimAnt.setDate(0);const r=await sb.rpc('salvar_cortesia',{p_mes:an.mes+'-01',p_valor:an.cort,p_ate:iso(fimAnt)});if(r.error){b.disabled=false;m.textContent='Não salvou a cortesia: '+r.error.message;return}}
+ if(mm){const r=await sb.rpc('salvar_cortesia',{p_mes:E.fim.slice(0,7)+'-01',p_valor:mm.cort,p_ate:E.fim});if(r.error){b.disabled=false;m.textContent='Não salvou a cortesia: '+r.error.message;return}}
+ const {error}=await sb.rpc('salvar_semana',{p:{inicio:E.inicio,fim:E.fim,usos:e.usos,unicos:e.unicos,excluidos:e.admin,itens:e.itens,mtd:mm?Object.assign(resumoMes(mm,E.fim.slice(0,7)),an?{anterior:Object.assign(resumoMes(an,an.mes),{completo:true,ate:an.diaFim})}:{}):null}});
  if(error){b.disabled=false;m.textContent='Não salvou: '+error.message;return}
  delete SEM.itens[E.inicio];const ini=E.inicio;SEM.envio={};await semCarregar(true);SEM.sel=ini;SEM.editando=!!ADMIN;
  location.hash='semanal'}
